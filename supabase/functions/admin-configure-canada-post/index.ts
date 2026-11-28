@@ -1,5 +1,4 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { validateAdminAuth } from '../_shared/admin-auth.ts'
 
 const corsHeaders = {
@@ -25,12 +24,7 @@ serve(async (req) => {
       );
     }
     
-    const { user } = authResult;
-    
-    // Initialize Supabase client
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const { user, supabase } = authResult;
 
     const { api_key, api_secret, customer_number, contract_number, account_type, is_production } = await req.json()
 
@@ -82,7 +76,7 @@ serve(async (req) => {
     }
 
     // Upsert carrier configuration
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('carrier_configurations')
       .upsert({
         user_id: user.id, // Admin user configuring it
@@ -94,7 +88,6 @@ serve(async (req) => {
       }, {
         onConflict: 'user_id,carrier_name'
       })
-      .select()
 
     if (error) {
       console.error('Database error:', error)
@@ -109,8 +102,7 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({ 
         success: true, 
-        message: 'Canada Post configured successfully as system carrier',
-        data
+        message: 'Canada Post configured successfully as system carrier'
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
@@ -164,14 +156,13 @@ async function testCanadaPostCredentials(credentials: any) {
 
     const responseText = await response.text()
     console.log('Canada Post SOAP response status:', response.status)
-    console.log('Canada Post SOAP response preview:', responseText.substring(0, 500))
     
     if (response.ok) {
       // Check for SOAP fault
       if (responseText.includes('soap:Fault') || responseText.includes('soapenv:Fault')) {
         return { 
           success: false, 
-          error: `SOAP Fault in response: ${responseText}` 
+          error: 'Canada Post returned a SOAP fault'
         }
       }
       
@@ -181,21 +172,21 @@ async function testCanadaPostCredentials(credentials: any) {
       } else {
         return { 
           success: false, 
-          error: `Unexpected SOAP response: ${responseText}` 
+          error: 'Canada Post returned an unexpected SOAP response'
         }
       }
     } else {
-      console.error('Canada Post SOAP test failed:', response.status, responseText)
+      console.error('Canada Post SOAP test failed:', response.status)
       return { 
         success: false, 
-        error: `SOAP API test failed: ${response.status} ${response.statusText} - ${responseText}` 
+        error: `SOAP API test failed: ${response.status}`
       }
     }
-  } catch (error) {
-    console.error('Canada Post SOAP connection test error:', error)
+  } catch {
+    console.error('Canada Post SOAP connection test error')
     return { 
       success: false, 
-      error: `SOAP connection test failed: ${error.message}` 
+      error: 'SOAP connection test failed'
     }
   }
 }
