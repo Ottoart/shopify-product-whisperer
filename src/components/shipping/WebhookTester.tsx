@@ -44,8 +44,8 @@ export const WebhookTester = () => {
     {
       name: 'eBay Webhook Handler',
       endpoint: 'ebay-webhook-handler',
-      description: 'Handles eBay marketplace notifications',
-      testable: true
+      description: 'Use eBay to send a signed test notification.',
+      testable: false
     },
     {
       name: 'Shopify Order Sync',
