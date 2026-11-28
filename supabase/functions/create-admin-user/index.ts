@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { validateAdminAuth } from "../_shared/admin-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -11,42 +11,24 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
+  if (req.method !== 'POST') {
+    return Response.json({ success: false, error: 'Method not allowed' }, { status: 405, headers: corsHeaders });
+  }
+
   try {
-    // Verify the requester is a master admin
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      throw new Error("Missing authorization header");
+    const auth = await validateAdminAuth(req.headers.get("Authorization"), ["master_admin"]);
+    if (auth.error) {
+      return Response.json(
+        { success: false, error: auth.error },
+        { status: auth.status, headers: { ...corsHeaders, "Cache-Control": "no-store" } },
+      );
     }
-
-    const supabaseClient = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? ""
-    );
-
-    const token = authHeader.replace("Bearer ", "");
-    const { data: { user }, error: authError } = await supabaseClient.auth.getUser(token);
-    
-    if (authError || !user) {
-      throw new Error("Unauthorized");
-    }
-
-    // Check if user is master admin
-    const { data: adminCheck, error: adminCheckError } = await supabaseClient
-      .from('admin_users')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('role', 'master_admin')
-      .eq('is_active', true)
-      .single();
-
-    if (adminCheckError || !adminCheck) {
-      throw new Error("Insufficient permissions. Only master admins can create admin users.");
-    }
+    const { user, supabase: supabaseAdmin } = auth;
 
     // Parse request body
     const { email, password, role, displayName, permissions } = await req.json();
 
-    if (!email || !password || !role) {
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password || !role) {
       throw new Error("Missing required fields: email, password, role");
     }
 
@@ -55,20 +37,6 @@ serve(async (req) => {
     if (!validRoles.includes(role)) {
       throw new Error("Invalid role. Must be 'admin' or 'manager'");
     }
-
-    // Create Supabase client with service role key for admin operations
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-      {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false,
-        },
-      }
-    );
-
-    console.log(`Creating admin user: ${email} with role: ${role}`);
 
     // Check if user already exists
     const { data: existingUsers, error: checkError } = await supabaseAdmin.auth.admin.listUsers();
@@ -219,12 +187,12 @@ serve(async (req) => {
       }
     );
 
-  } catch (error) {
-    console.error("Error in admin user creation:", error);
+  } catch {
+    console.error("Error in admin user creation");
     return new Response(
       JSON.stringify({
         success: false,
-        error: error.message
+        error: "Could not create admin user"
       }),
       {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
