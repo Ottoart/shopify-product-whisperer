@@ -118,12 +118,6 @@ export const AdvancedUserManagement = () => {
 
       const { data: usersResult, error: usersError } = await Promise.race([apiCall, timeoutPromise]) as any;
 
-      console.log('📦 Raw API response for all_users:', { 
-        hasData: !!usersResult, 
-        hasError: !!usersError,
-        result: usersResult,
-        error: usersError 
-      });
 
       if (usersError) {
         console.error('❌ Supabase function invoke error:', usersError);
@@ -136,7 +130,7 @@ export const AdvancedUserManagement = () => {
       }
 
       if (!usersResult.success) {
-        console.error('❌ API returned unsuccessful result:', usersResult);
+        console.error('❌ Admin data API returned an unsuccessful result');
         throw new Error(usersResult.error || 'API call returned unsuccessful result');
       }
 
@@ -155,11 +149,6 @@ export const AdvancedUserManagement = () => {
 
       const { data: adminUsersResult, error: adminError } = await Promise.race([adminApiCall, timeoutPromise]) as any;
 
-      console.log('📦 Raw API response for admin_users:', { 
-        hasData: !!adminUsersResult, 
-        hasError: !!adminError,
-        result: adminUsersResult 
-      });
 
       if (adminError) {
         console.error('⚠️ Error loading admin users (non-critical):', adminError);
