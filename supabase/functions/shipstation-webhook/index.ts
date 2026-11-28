@@ -1,112 +1,98 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { readWebhookBody } from "../_shared/webhook-body.ts";
+import {
+  readShipStationSignature,
+  verifyShipStationSignature,
+} from "./signature.ts";
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-ss-signature',
+const JWKS_URL = "https://api.shipengine.com/jwks";
+const KEY_TTL_MS = 60 * 60 * 1000;
+const UNKNOWN_KEY_REFRESH_MS = 60 * 1000;
+
+type ProviderKey = { kid: string; kty: "RSA"; n: string; e: string };
+let keyCache:
+  | { keys: ProviderKey[]; refreshedAt: number; etag: string | null }
+  | undefined;
+let keyRequest: Promise<void> | undefined;
+
+async function refreshKeys(): Promise<void> {
+  const response = await fetch(JWKS_URL, {
+    headers: keyCache?.etag ? { "If-None-Match": keyCache.etag } : undefined,
+    redirect: "error",
+    signal: AbortSignal.timeout(3000),
+  });
+
+  if (response.status === 304 && keyCache) {
+    keyCache.refreshedAt = Date.now();
+    return;
+  }
+  if (!response.ok) throw new Error("ShipStation signing keys unavailable");
+
+  const result = await response.json();
+  if (!Array.isArray(result?.keys)) throw new Error("Invalid ShipStation JWKS");
+  const keys = result.keys.filter((
+    key: Record<string, unknown> | null,
+  ): key is ProviderKey =>
+    key?.kty === "RSA" && typeof key.kid === "string" &&
+    typeof key.n === "string" &&
+    typeof key.e === "string" && (key.use === undefined || key.use === "sig") &&
+    (key.alg === undefined || key.alg === "RS256")
+  );
+  keyCache = {
+    keys,
+    refreshedAt: Date.now(),
+    etag: response.headers.get("etag"),
+  };
 }
 
-serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders })
+async function getPublicKey(keyId: string): Promise<ProviderKey | undefined> {
+  const age = keyCache ? Date.now() - keyCache.refreshedAt : Infinity;
+  const cached = keyCache?.keys.find((key) => key.kid === keyId);
+  if (age < KEY_TTL_MS && (cached || age < UNKNOWN_KEY_REFRESH_MS)) {
+    return cached;
   }
 
+  keyRequest ??= refreshKeys().finally(() => {
+    keyRequest = undefined;
+  });
+  await keyRequest;
+  return keyCache?.keys.find((key) => key.kid === keyId);
+}
+
+serve(async (request) => {
+  if (request.method !== "POST") {
+    return new Response(null, { status: 405, headers: { Allow: "POST" } });
+  }
+
+  // Classic ShipStation v1 deliveries have no documented signing scheme.
+  // Authenticate only deliveries using the ShipStation API (formerly ShipEngine) headers.
+  const parsed = readShipStationSignature(request.headers);
+  if ("status" in parsed) return new Response(null, { status: parsed.status });
+
   try {
-    const signature = req.headers.get('x-ss-signature')
-    const body = await req.text()
-    
-    console.log('ShipStation webhook received:', body)
-    console.log('Signature:', signature)
+    const body = await readWebhookBody(request);
+    if (body === null) return new Response(null, { status: 413 });
 
-    // Parse the webhook payload
-    const webhookData = JSON.parse(body)
-    
-    // Initialize Supabase client
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-    const supabase = createClient(supabaseUrl, supabaseServiceKey)
-
-    // Handle different webhook events
-    switch (webhookData.resource_type) {
-      case 'ORDER_NOTIFY':
-        await handleOrderNotification(supabase, webhookData)
-        break
-      case 'SHIP_NOTIFY':
-        await handleShipNotification(supabase, webhookData)
-        break
-      case 'ITEM_ORDER_NOTIFY':
-        await handleItemOrderNotification(supabase, webhookData)
-        break
-      case 'ITEM_SHIP_NOTIFY':
-        await handleItemShipNotification(supabase, webhookData)
-        break
-      default:
-        console.log('Unhandled webhook type:', webhookData.resource_type)
+    const key = await getPublicKey(parsed.envelope.keyId);
+    if (!key || !verifyShipStationSignature(body, parsed.envelope, key)) {
+      return new Response(null, { status: 401 });
     }
 
-    return new Response(
-      JSON.stringify({ success: true }),
-      { 
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 200 
+    try {
+      const event = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(body),
+      );
+      if (typeof event?.resource_type !== "string") {
+        return new Response(null, { status: 400 });
       }
-    )
+    } catch {
+      return new Response(null, { status: 400 });
+    }
 
-  } catch (error) {
-    console.error('Error processing ShipStation webhook:', error)
-    return new Response(
-      JSON.stringify({ 
-        error: error.message || 'Failed to process webhook',
-        details: error
-      }),
-      { 
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 400 
-      }
-    )
+    // This endpoint acknowledges verified deliveries. It does not fetch their resource URLs.
+    return new Response(null, { status: 204 });
+  } catch {
+    console.error("ShipStation webhook processing failed");
+    return new Response(null, { status: 503 });
   }
-})
-
-async function handleOrderNotification(supabase: any, webhookData: any) {
-  console.log('Processing order notification:', webhookData)
-  
-  // Update order status based on ShipStation data
-  const { resource_url } = webhookData
-  
-  // You can make additional API calls to ShipStation to get full order details
-  // For now, just log the notification
-  console.log('Order notification processed for:', resource_url)
-}
-
-async function handleShipNotification(supabase: any, webhookData: any) {
-  console.log('Processing ship notification:', webhookData)
-  
-  const { resource_url } = webhookData
-  
-  try {
-    // Extract tracking information from ShipStation API if needed
-    // Update shipping labels and order status
-    
-    console.log('Ship notification processed for:', resource_url)
-    
-    // You could update shipping_labels table here with tracking updates
-    // const { error } = await supabase
-    //   .from('shipping_labels')
-    //   .update({ 
-    //     status: 'shipped',
-    //     updated_at: new Date().toISOString()
-    //   })
-    //   .eq('shipment_identification_number', shipment_id)
-
-  } catch (error) {
-    console.error('Error handling ship notification:', error)
-  }
-}
-
-async function handleItemOrderNotification(supabase: any, webhookData: any) {
-  console.log('Processing item order notification:', webhookData)
-}
-
-async function handleItemShipNotification(supabase: any, webhookData: any) {
-  console.log('Processing item ship notification:', webhookData)
-}
+});
