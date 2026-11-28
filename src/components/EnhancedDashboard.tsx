@@ -31,10 +31,10 @@ export function EnhancedDashboard() {
       
       if (error) throw error;
       
-      if (data?.users) {
-        setAvailableUsers(data.users.map((user: any) => ({ 
-          id: user.id, 
-          email: user.email || user.display_name || 'No email' 
+      if (Array.isArray(data?.data)) {
+        setAvailableUsers(data.data.map((user: { user_id: string; display_name?: string }) => ({
+          id: user.user_id,
+          email: user.display_name || 'User'
         })));
       }
     } catch (error) {
