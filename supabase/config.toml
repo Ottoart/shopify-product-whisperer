@@ -23,6 +23,13 @@ jwt_expiry = 3600
 [functions.subscription-webhook-handler]
 verify_jwt = false
 
+# External webhook senders authenticate with provider signatures.
+[functions.ebay-webhook-handler]
+verify_jwt = false
+
+[functions.shipstation-webhook]
+verify_jwt = false
+
 [functions.admin-analytics]
 verify_jwt = true
 

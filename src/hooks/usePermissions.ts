@@ -169,32 +169,6 @@ export const useIsMasterAdmin = () => {
 };
 
 /**
- * Hook to check if any master admin exists in the system
- */
-export const useMasterAdminExists = () => {
-  return useQuery({
-    queryKey: ['master-admin-exists'],
-    queryFn: async () => {
-      const { data, error } = await supabase.functions.invoke('check-master-admin-exists');
-      
-      if (error) {
-        console.error('Error checking master admin existence:', error);
-        throw error;
-      }
-      
-      if (!data.success) {
-        throw new Error(data.error || 'Failed to check master admin existence');
-      }
-      
-      return data.exists;
-    },
-    staleTime: 0, // Always refetch
-    refetchOnMount: true,
-    refetchOnWindowFocus: true,
-  });
-};
-
-/**
  * Multiple permission check helper
  */
 export const usePermissions = (permissions: Array<{ permission: PermissionType, resourceType: string, resourceId?: string }>) => {
