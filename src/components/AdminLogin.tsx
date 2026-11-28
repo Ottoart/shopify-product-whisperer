@@ -11,8 +11,8 @@ export function AdminLogin() {
   const { toast } = useToast();
   const { signIn } = useAdminAuth();
   const [isLoading, setIsLoading] = useState(false);
-  const [email, setEmail] = useState("admin@prepfox.com");
-  const [password, setPassword] = useState("Prepfox00@");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,11 +34,6 @@ export function AdminLogin() {
         title: "Success!",
         description: "Logged in successfully.",
       });
-      
-      // Force a small delay to ensure the state propagates
-      setTimeout(() => {
-        window.location.reload();
-      }, 100);
     } catch (error) {
       console.error('Login error:', error);
       toast({
@@ -72,7 +67,7 @@ export function AdminLogin() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@prepfox.com"
+                autoComplete="username"
                 required
               />
             </div>
@@ -83,7 +78,7 @@ export function AdminLogin() {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
+                autoComplete="current-password"
                 required
               />
             </div>
